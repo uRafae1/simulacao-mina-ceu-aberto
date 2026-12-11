@@ -35,36 +35,54 @@ As alternativas respeitam a compatibilidade entre material da máquina, destino 
 
 ## Como executar
 
-Alocação fixa:
+### Preparar o ambiente
+
+Requer Python 3 e as dependências do simulador:
 
 ```bash
-python mine-sim.py --input config-mina.dat --wasteoreration 1.5 --horizon 6 --replication 1 --seed 12345 --payload 240 --output resultado-fixo.csv
+python3 -m pip install numpy simpy
+chmod +x run-experiment.sh run-single.sh
 ```
 
-Alocação dinâmica MTSCT:
+O relatório estatístico (`mine-stats.py`) usa apenas a biblioteca padrão. Não é necessário instalar R.
+
+### Executar uma simulação
+
+Alocação fixa, diretamente pelo simulador:
 
 ```bash
-python mine-sim.py --input config-mina.dat --wasteoreration 1.5 --horizon 6 --replication 1 --seed 12345 --payload 240 --output resultado-mtsct.csv --dinamic
+python3 mine-sim.py --input config-mina.dat --wasteoreration 1.5 --horizon 6 --replication 1 --seed 12345 --payload 240 --output resultado-fixo.csv
 ```
 
-A grafia do argumento é exatamente `--dinamic`. As opções de rastreamento (`--tracing`) continuam disponíveis nas duas modalidades.
+Para usar a alocação dinâmica MTSCT, acrescente `--dinamic`:
+
+```bash
+python3 mine-sim.py --input config-mina.dat --wasteoreration 1.5 --horizon 6 --replication 1 --seed 12345 --payload 240 --output resultado-mtsct.csv --dinamic
+```
+
+A grafia do argumento é exatamente `--dinamic`. A opção `--tracing` habilita o registro de eventos, por exemplo `--tracing eventos.dat`.
 
 ### Scripts de execução
 
-`run-experiment.sh` executa as alternativas 1 e 2 e depois compara os CSVs:
+Para comparar os dois modos com a configuração `config-mina.dat`, execute:
 
 ```bash
-bash run-experiment.sh                 # ambas fixas
-bash run-experiment.sh --dinamic       # ambas com MTSCT
-bash run-experiment.sh --dinamic-opt1  # só a Alternativa 1 com MTSCT
-bash run-experiment.sh --dinamic-opt2  # só a Alternativa 2 com MTSCT
+./run-experiment.sh
 ```
 
-`run-single.sh` executa uma replicação do cenário de teste, com rastreamento habilitado:
+O script roda 500 replicações de 6 horas para cada alternativa: a Alternativa 1 usa alocação fixa e a Alternativa 2 usa MTSCT. Em seguida, compara `result-mina-1.csv` e `result-mina-2.csv` com `mine-stats.py`.
+
+Para uma replicação rápida do cenário, com rastreamento de eventos:
 
 ```bash
-bash run-single.sh             # alocação fixa
-bash run-single.sh --dinamic   # alocação dinâmica MTSCT
+./run-single.sh             # alocação fixa
+./run-single.sh --dinamic   # alocação dinâmica MTSCT
+```
+
+O relatório estatístico também pode ser executado separadamente. Ele usa teste t de Welch, intervalo de confiança bilateral e teste de significância; o nível de confiança padrão é 95%:
+
+```bash
+python3 mine-stats.py --opt1 result-mina-1.csv --opt2 result-mina-2.csv --conflevel 0.95
 ```
 
 ## KPIs disponíveis
