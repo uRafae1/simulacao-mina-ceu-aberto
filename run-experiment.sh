@@ -40,7 +40,7 @@ python3 mine-sim.py \
   --dinamic
 
 echo "Executando análise estatística..."
-Rscript mine-stats.r \
+python3 mine-stats.py \
   --opt1 "${OUT_OPT1}" \
   --opt2 "${OUT_OPT2}" \
   --conflevel "${CONFLEVEL}"
