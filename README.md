@@ -49,6 +49,24 @@ python mine-sim.py --input config-mina.dat --wasteoreration 1.5 --horizon 6 --re
 
 A grafia do argumento é exatamente `--dinamic`. As opções de rastreamento (`--tracing`) continuam disponíveis nas duas modalidades.
 
+### Scripts de execução
+
+`run-experiment.sh` executa as alternativas 1 e 2 e depois compara os CSVs:
+
+```bash
+bash run-experiment.sh                 # ambas fixas
+bash run-experiment.sh --dinamic       # ambas com MTSCT
+bash run-experiment.sh --dinamic-opt1  # só a Alternativa 1 com MTSCT
+bash run-experiment.sh --dinamic-opt2  # só a Alternativa 2 com MTSCT
+```
+
+`run-single.sh` executa uma replicação do cenário de teste, com rastreamento habilitado:
+
+```bash
+bash run-single.sh             # alocação fixa
+bash run-single.sh --dinamic   # alocação dinâmica MTSCT
+```
+
 ## KPIs disponíveis
 
 O CSV mantém os indicadores existentes:

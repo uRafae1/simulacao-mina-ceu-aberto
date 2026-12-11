@@ -2,8 +2,7 @@
 set -euo pipefail
 
 # Parâmetros gerais da simulação
-INPUT_OPT1="config-mina-1.dat"
-INPUT_OPT2="config-mina-2.dat"
+INPUT_OPT="config-mina.dat"
 WASTE_ORE_OPT1=1.5
 WASTE_ORE_OPT2=1.5
 HORIZON=6
@@ -21,7 +20,7 @@ chmod +x mine-sim.py mine-stats.py
 
 echo "Executando simulação da Alternativa 1..."
 python3 mine-sim.py \
-  --input "${INPUT_OPT1}" \
+  --input "${INPUT_OPT}" \
   --wasteoreration "${WASTE_ORE_OPT1}" \
   --horizon "${HORIZON}" \
   --replication "${REPLICATIONS}" \
@@ -31,16 +30,17 @@ python3 mine-sim.py \
 
 echo "Executando simulação da Alternativa 2..."
 python3 mine-sim.py \
-  --input "${INPUT_OPT2}" \
+  --input "${INPUT_OPT}" \
   --wasteoreration "${WASTE_ORE_OPT2}" \
   --horizon "${HORIZON}" \
   --replication "${REPLICATIONS}" \
   --seed "${SEED_OPT2}" \
   --payload "${PAYLOAD}" \
-  --output "${OUT_OPT2}"
+  --output "${OUT_OPT2}" \
+  --dinamic
 
 echo "Executando análise estatística..."
-Rscript mine-stats.py \
+Rscript mine-stats.r \
   --opt1 "${OUT_OPT1}" \
   --opt2 "${OUT_OPT2}" \
   --conflevel "${CONFLEVEL}"

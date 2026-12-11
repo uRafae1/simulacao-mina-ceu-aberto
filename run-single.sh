@@ -14,6 +14,32 @@ TRACE_FILE="log-events-mine.dat"
 OUT_OPT1="result-single.csv"
 CONFLEVEL=0.95
 
+DINAMIC_FLAG=()
+case "${1:-}" in
+  "")
+    ;;
+  --dinamic)
+    DINAMIC_FLAG+=(--dinamic)
+    shift
+    ;;
+  --help|-h)
+    echo "Uso: ./run-single.sh [--dinamic]"
+    echo "Sem opção, executa uma vez com alocação fixa; --dinamic ativa o MTSCT."
+    exit 0
+    ;;
+  *)
+    echo "Opção desconhecida: $1" >&2
+    echo "Uso: ./run-single.sh [--dinamic]" >&2
+    exit 2
+    ;;
+esac
+
+if (($# > 0)); then
+  echo "Argumento inesperado: $1" >&2
+  echo "Uso: ./run-single.sh [--dinamic]" >&2
+  exit 2
+fi
+
 
 echo "Executando simulação da Alternativa 1..."
 python3 mine-sim.py \
@@ -24,5 +50,6 @@ python3 mine-sim.py \
   --seed "${SEED_OPT1}" \
   --payload "${PAYLOAD}" \
   --output "${OUT_OPT1}" \
-  --tracing "${TRACE_FILE}"
+  --tracing "${TRACE_FILE}" \
+  "${DINAMIC_FLAG[@]}"
 
