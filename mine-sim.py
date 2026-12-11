@@ -387,6 +387,7 @@ class MineSimulation:
         ore_slots: int = 1,
         trace_file: Optional[TextIO] = None,
         rep_id: int = 1,
+        dynamic_allocation: bool = False,
     ) -> None:
         self.cfg = config
         self.waste_ore_ratio = max(0.0, waste_ore_ratio)
@@ -396,6 +397,7 @@ class MineSimulation:
         self.env = simpy.Environment()
         self.trace_file = trace_file
         self.rep_id = rep_id
+        self.dynamic_allocation = dynamic_allocation
 
         self.loader_ids: List[int] = [m_id for m_id, _ in self.cfg.loader_allocations]
         self.loader_locations: List[int] = [loc for _, loc in self.cfg.loader_allocations]
@@ -436,6 +438,13 @@ class MineSimulation:
 
         self.truck_origin: Dict[int, int] = {}
         self.truck_last_load: Dict[int, Tuple[int, int]] = {}
+        # Trucks retain these commitments while traveling to a loader/dump.
+        self.truck_reservations: Dict[int, Tuple[int, int]] = {}
+        self.loader_reservations: List[Set[int]] = [set() for _ in range(self.num_loaders)]
+        self.dump_reservations: Dict[int, Set[int]] = {
+            d: set() for d in self.cfg.ore_dumps
+        }
+        self.fixed_allocations: Dict[int, Tuple[int, int, bool]] = {}
 
         self.fallback_mv = self._compute_fallback(self.cfg.mov_vazio)
         self.fallback_mch = self._compute_fallback(self.cfg.mov_cheio)
@@ -610,42 +619,21 @@ class MineSimulation:
         if not candidate_machines:
             candidate_machines = list(range(self.num_loaders))
 
-        best_machine = candidate_machines[0]
-        best_dump = (
-            self.cfg.waste_dumps[0]
-            if self.loader_materials[best_machine] == "ESTERIL"
-            else self.cfg.ore_dumps[0]
-        )
-        best_key: Optional[Tuple[int, float]] = None
-
-        for m_idx in candidate_machines:
-            load_loc = self.loader_locations[m_idx]
-            mat = self.loader_materials[m_idx]
-            candidate_dumps = (
-                self.cfg.waste_dumps if mat == "ESTERIL" else self.cfg.ore_dumps
+        alternatives = self._valid_alternatives(candidate_machines)
+        if self.dynamic_allocation:
+            best_machine, best_dump = min(
+                alternatives,
+                key=lambda pair: self._estimate_mtsct(current_origin, *pair),
             )
-            valid_dumps = [
-                d for d in candidate_dumps if (load_loc, d) in self.cfg.mov_cheio
-            ]
-            if not valid_dumps:
-                valid_dumps = candidate_dumps
-
-            chosen_dump = min(
-                valid_dumps,
-                key=lambda d: self.cfg.mov_cheio.get((load_loc, d), self.fallback_mch)[0]
-                + self.cfg.basculamento.get(d, self.fallback_basc)[0],
+        else:
+            best_machine, best_dump = min(
+                alternatives,
+                key=lambda pair: (
+                    sum(1 for m, _, _ in self.fixed_allocations.values() if m == pair[0]),
+                    sum(1 for _, d, _ in self.fixed_allocations.values() if d == pair[1]),
+                    self._estimate_mtsct(current_origin, *pair),
+                ),
             )
-            q_occupancy = len(self.loader_queues[m_idx]) + (
-                1 if self.loader_busy[m_idx] else 0
-            )
-            mv_mean = self.cfg.mov_vazio.get(
-                (current_origin, load_loc), self.fallback_mv
-            )[0]
-            key = (q_occupancy, mv_mean)
-            if best_key is None or key < best_key:
-                best_key = key
-                best_machine = m_idx
-                best_dump = chosen_dump
 
         actual_is_waste = self.loader_materials[best_machine] == "ESTERIL"
         if actual_is_waste:
@@ -654,6 +642,62 @@ class MineSimulation:
             self.dispatched_ore_mass += self.payload
 
         return best_machine, best_dump, actual_is_waste
+
+    def _valid_alternatives(self, machines: List[int]) -> List[Tuple[int, int]]:
+        alternatives = []
+        for m_idx in machines:
+            load_loc = self.loader_locations[m_idx]
+            material = self.loader_materials[m_idx]
+            dumps = self.cfg.waste_dumps if material == "ESTERIL" else self.cfg.ore_dumps
+            valid = [d for d in dumps if (load_loc, d) in self.cfg.mov_cheio]
+            alternatives.extend((m_idx, d) for d in valid)
+        if not alternatives:
+            raise ValueError("Não há combinação compatível de máquina, material e destino.")
+        return alternatives
+
+    @staticmethod
+    def _mean(table: Dict, key, fallback: Tuple[float, float]) -> float:
+        return float(table.get(key, fallback)[0])
+
+    def _estimate_mtsct(self, origin: int, m_idx: int, dump: int) -> float:
+        load = self.loader_locations[m_idx]
+        load_service = self._mean(self.cfg.manobra_carga, load, self.fallback_man_carga) + self._mean(self.cfg.carga, load, self.fallback_carga)
+        inbound_loader = len(self.loader_reservations[m_idx])
+        loader_ahead = len(self.loader_queues[m_idx]) + int(self.loader_busy[m_idx]) + inbound_loader
+        wait_loader = loader_ahead * load_service
+        waste = self.loader_materials[m_idx] == "ESTERIL"
+        wait_dump = 0.0
+        if not waste and dump in self.dump_queues:
+            ahead = len(self.dump_queues[dump]) + len(self.dump_reservations.get(dump, set()))
+            free = self.ore_slots.get(dump, self.ore_slots_per_dump)
+            capacity = max(1, self.ore_slots_per_dump)
+            dump_service = self._mean(self.cfg.manobra_basc, dump, self.fallback_man_basc) + self._mean(self.cfg.basculamento, dump, self.fallback_basc)
+            wait_dump = math.ceil(max(0, ahead - free) / capacity) * dump_service
+        return (
+            self._mean(self.cfg.mov_vazio, (origin, load), self.fallback_mv)
+            + wait_loader
+            + self._mean(self.cfg.manobra_carga, load, self.fallback_man_carga)
+            + self._mean(self.cfg.carga, load, self.fallback_carga)
+            + self._mean(self.cfg.mov_cheio, (load, dump), self.fallback_mch)
+            + wait_dump
+            + self._mean(self.cfg.manobra_basc, dump, self.fallback_man_basc)
+            + self._mean(self.cfg.basculamento, dump, self.fallback_basc)
+        )
+
+    def _reserve_dispatch(self, truck_id: int, m_idx: int, dump: int) -> None:
+        self._release_reservation(truck_id)
+        self.truck_reservations[truck_id] = (m_idx, dump)
+        self.loader_reservations[m_idx].add(truck_id)
+        if dump in self.dump_reservations:
+            self.dump_reservations[dump].add(truck_id)
+
+    def _release_reservation(self, truck_id: int) -> None:
+        old = self.truck_reservations.pop(truck_id, None)
+        if old is None:
+            return
+        m_idx, dump = old
+        self.loader_reservations[m_idx].discard(truck_id)
+        self.dump_reservations.get(dump, set()).discard(truck_id)
 
     def _schedule(self, delay: float, callback, *args) -> None:
         def _runner():
@@ -683,6 +727,8 @@ class MineSimulation:
         )
         for truck_id, init_origin in self.cfg.truck_allocations:
             m_idx, dump_loc, is_waste = self._decide_next_dispatch(init_origin)
+            self.fixed_allocations[truck_id] = (m_idx, dump_loc, is_waste)
+            self._reserve_dispatch(truck_id, m_idx, dump_loc)
             load_loc = self.loader_locations[m_idx]
             maq_id = self.loader_ids[m_idx]
             dt = self._get_mv_time(init_origin, load_loc)
@@ -714,6 +760,7 @@ class MineSimulation:
         load_loc = self.loader_locations[m_idx]
         maq_id = self.loader_ids[m_idx]
         origin = self.truck_origin.get(truck_id)
+        self.loader_reservations[m_idx].discard(truck_id)
         self.load_arrivals += 1
         if len(self.loader_queues[m_idx]) > 0:
             self.loader_queues[m_idx].append((truck_id, dump_loc, is_waste, self.env.now))
@@ -883,6 +930,9 @@ class MineSimulation:
     def on_fim_mov_cheio(
         self, truck_id: int, dump_loc: int, is_waste: bool
     ) -> None:
+        reservation = self.truck_reservations.pop(truck_id, None)
+        if reservation is not None:
+            self.dump_reservations.get(reservation[1], set()).discard(truck_id)
         m_idx, load_loc = self.truck_last_load.get(truck_id, (None, None))
         maq_label = f"MAQ_{self.loader_ids[m_idx]}" if m_idx is not None else "-"
         if is_waste:
@@ -1043,11 +1093,19 @@ class MineSimulation:
         if end_of_shift:
             return
 
-        next_m_idx, next_dump_loc, next_is_waste = self._decide_next_dispatch(dump_loc)
+        if self.dynamic_allocation:
+            next_m_idx, next_dump_loc, next_is_waste = self._decide_next_dispatch(dump_loc)
+        else:
+            next_m_idx, next_dump_loc, next_is_waste = self.fixed_allocations[truck_id]
+            if next_is_waste:
+                self.dispatched_waste_mass += self.payload
+            else:
+                self.dispatched_ore_mass += self.payload
         next_load_loc = self.loader_locations[next_m_idx]
         next_maq_id = self.loader_ids[next_m_idx]
         dt_mv = self._get_mv_time(dump_loc, next_load_loc)
         self.truck_origin[truck_id] = dump_loc
+        self._reserve_dispatch(truck_id, next_m_idx, next_dump_loc)
 
         self._trace(
             event="REDESPACHO",
@@ -1159,6 +1217,10 @@ def main() -> None:
     )
     parser.add_argument("--input", required=True, help="Arquivo de entrada da mina.")
     parser.add_argument(
+        "--dinamic", action="store_true",
+        help="Ativa alocação dinâmica MTSCT; sem a opção, a alocação é fixa.",
+    )
+    parser.add_argument(
         "--wasteoreration",
         "--wasteoreratio",
         dest="wasteoreration",
@@ -1236,6 +1298,7 @@ def main() -> None:
                     seed=args.seed + rep,
                     trace_file=trace_handle,
                     rep_id=rep + 1,
+                    dynamic_allocation=args.dinamic,
                 )
                 metrics = sim.run()
                 writer.writerow(metrics)
