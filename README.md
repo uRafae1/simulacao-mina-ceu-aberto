@@ -29,7 +29,9 @@ A espera estimada na máquina usa a fila atual, o estado ocupado/livre e as rese
 
 ### Reservas e compatibilidade
 
-Cada despacho reserva a máquina e, quando aplicável, o britador de minério para o caminhão enquanto ele está em deslocamento. Ao chegar à máquina, a reserva da máquina é transferida para a fila/ocupação simulada; a reserva do destino permanece até a chegada carregado, quando a fila ou o slot passa a representar o caminhão. No redespacho, a reserva anterior é liberada antes do novo compromisso. Isso evita que despachos no mesmo instante ignorem caminhões ainda em viagem.
+As reservas são registros usados pelo MTSCT para estimar a espera futura e evitar que a escolha ignore caminhões já comprometidos com uma alternativa. No despacho, o sistema registra a máquina escolhida e, para minério, o britador de destino. Essas reservas entram na contagem de caminhões a caminho usada no cálculo do tempo de espera; elas não bloqueiam os recursos nem substituem as filas, a ocupação das máquinas ou os slots da simulação.
+
+Quando o caminhão chega à máquina, sua reserva para essa máquina é retirada e a fila ou o estado de ocupação passa a contabilizá-lo. A reserva do britador de minério permanece até a chegada do caminhão carregado; então é retirada e a fila ou o slot real assume essa contabilização. No novo despacho, qualquer reserva anterior ainda ativa é liberada antes do registro do próximo compromisso. Os destinos de estéril não recebem reserva de fila, pois essa fila não está modelada.
 
 As alternativas respeitam a compatibilidade entre material da máquina, destino e arco `MOV.CHEIO`. A seleção REM permanece a existente no simulador.
 
