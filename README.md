@@ -46,23 +46,7 @@ python3 -m pip install numpy simpy
 chmod +x run-experiment.sh run-single.sh
 ```
 
-O relatório estatístico (`mine-stats.py`) usa apenas a biblioteca padrão. Não é necessário instalar R.
-
-### Executar uma simulação
-
-Alocação fixa, diretamente pelo simulador:
-
-```bash
-python3 mine-sim.py --input config-mina.dat --wasteoreration 1.5 --horizon 6 --replication 1 --seed 12345 --payload 240 --output resultado-fixo.csv
-```
-
-Para usar a alocação dinâmica MTSCT, acrescente `--dinamic`:
-
-```bash
-python3 mine-sim.py --input config-mina.dat --wasteoreration 1.5 --horizon 6 --replication 1 --seed 12345 --payload 240 --output resultado-mtsct.csv --dinamic
-```
-
-A grafia do argumento é exatamente `--dinamic`. A opção `--tracing` habilita o registro de eventos, por exemplo `--tracing eventos.dat`.
+O relatório estatístico (`mine-stats.py`) usa apenas a biblioteca padrão.
 
 ### Scripts de execução
 
