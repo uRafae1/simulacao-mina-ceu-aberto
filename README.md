@@ -56,7 +56,7 @@ Para comparar os dois modos com a configuração `config-mina.dat`, execute:
 ./run-experiment.sh
 ```
 
-O script roda 500 replicações de 6 horas para cada alternativa: a Alternativa 1 usa alocação fixa e a Alternativa 2 usa MTSCT. Em seguida, compara `result-mina-1.csv` e `result-mina-2.csv` com `mine-stats.py`.
+O script roda 500 replicações de 24 horas para cada alternativa: a Alternativa 1 usa alocação fixa e a Alternativa 2 usa MTSCT. Em seguida, compara `result-mina-1.csv` e `result-mina-2.csv` com `mine-stats.py`.
 
 Para uma replicação rápida do cenário, com rastreamento de eventos:
 
@@ -80,7 +80,14 @@ O CSV mantém os indicadores existentes:
 - `WASTE_ORE_RATIO`: relação entre toneladas de estéril e minério.
 - `MEAN_QUEUE_LOADING`: espera média nas filas de carregamento, em minutos.
 - `MEAN_QUEUE_DUMPING`: espera média nas filas de descarga de minério, em minutos.
+- `MEAN_TOTAL_QUEUE_TIME`: soma das esperas médias de carregamento e descarga, em minutos por ciclo.
 - `IDLE_TIME`: percentual de tempo ocioso agregado das máquinas de carga.
+- `WORKING_HOURS`: total de horas operacionais acumuladas por todas as máquinas de carga durante a replicação (máquina-horas).
+- `AVERAGE_PHYSICAL_UTILIZATION`: média da utilização operacional de todas as máquinas de carga, ponderada pelas horas disponíveis.
+
+`MEAN_TOTAL_QUEUE_TIME` é calculado como `MEAN_QUEUE_LOADING + MEAN_QUEUE_DUMPING`; o tempo de descarga corresponde às filas de minério modeladas. Se não houver chegadas a uma fila durante a replicação, sua média é zero.
+
+`AVERAGE_PHYSICAL_UTILIZATION` é calculada por `soma das horas em trabalho / (número de máquinas × horas da simulação) × 100`. O tempo em trabalho é obtido internamente para cada máquina como `horizonte da simulação − tempo ocioso acumulado`; conta o período em manobra de carga ou carregamento e é limitado ao horizonte. O CSV exibe somente o total de horas trabalhadas da frota e a utilização média agregada, sem valores individuais por máquina. Tempo aguardando na fila não é trabalho operacional. A média agregada é complementar ao `IDLE_TIME`.
 
 ## Metodologia e referências
 

@@ -1165,13 +1165,36 @@ class MineSimulation:
             if self.dump_arrivals > 0
             else 0.0
         )
+        mean_total_queue = mean_q_load + mean_q_dump
         total_idle_min = sum(self.loader_total_idle)
+        working_min_by_loader = [
+            max(0.0, self.horizon_min - idle_min)
+            for idle_min in self.loader_total_idle
+        ]
+        total_working_min = sum(working_min_by_loader)
+        working_hours = total_working_min / 60.0
         idle_pct = (
             100.0 * total_idle_min / (self.num_loaders * self.horizon_min)
             if (self.num_loaders > 0 and self.horizon_min > 0.0)
             else 0.0
         )
+        physical_utilization = (
+            100.0 * total_working_min / (self.num_loaders * self.horizon_min)
+            if (self.num_loaders > 0 and self.horizon_min > 0.0)
+            else 0.0
+        )
 
+        metrics = {
+            "ORE_PRODUCTION": self.ore_tonnes,
+            "WASTE_PRODUCTION": self.waste_tonnes,
+            "WASTE_ORE_RATIO": rem,
+            "MEAN_QUEUE_LOADING": mean_q_load,
+            "MEAN_QUEUE_DUMPING": mean_q_dump,
+            "MEAN_TOTAL_QUEUE_TIME": mean_total_queue,
+            "IDLE_TIME": idle_pct,
+            "WORKING_HOURS": working_hours,
+            "AVERAGE_PHYSICAL_UTILIZATION": physical_utilization,
+        }
         self._trace(
             event="FIM_REPLICACAO",
             details=(
@@ -1181,18 +1204,14 @@ class MineSimulation:
                 f"WASTE_ORE_RATIO={rem:.4f}; "
                 f"MEAN_QUEUE_LOADING={mean_q_load:.4f} min (chegadas={self.load_arrivals}); "
                 f"MEAN_QUEUE_DUMPING={mean_q_dump:.4f} min (chegadas={self.dump_arrivals}); "
-                f"IDLE_TIME={idle_pct:.2f}% (ocioso_total={total_idle_min:.4f} min)"
+                f"MEAN_TOTAL_QUEUE_TIME={mean_total_queue:.4f} min; "
+                f"IDLE_TIME={idle_pct:.2f}% (ocioso_total={total_idle_min:.4f} min); "
+                f"WORKING_HOURS={working_hours:.4f} h; "
+                f"AVERAGE_PHYSICAL_UTILIZATION={physical_utilization:.2f}%"
             ),
         )
 
-        return {
-            "ORE_PRODUCTION": self.ore_tonnes,
-            "WASTE_PRODUCTION": self.waste_tonnes,
-            "WASTE_ORE_RATIO": rem,
-            "MEAN_QUEUE_LOADING": mean_q_load,
-            "MEAN_QUEUE_DUMPING": mean_q_dump,
-            "IDLE_TIME": idle_pct,
-        }
+        return metrics
 
 
 def resolve_trace_path(tracing_arg: Optional[str], output_path: str) -> Optional[str]:
@@ -1274,9 +1293,11 @@ def main() -> None:
         "WASTE_ORE_RATIO",
         "MEAN_QUEUE_LOADING",
         "MEAN_QUEUE_DUMPING",
+        "MEAN_TOTAL_QUEUE_TIME",
         "IDLE_TIME",
+        "WORKING_HOURS",
+        "AVERAGE_PHYSICAL_UTILIZATION",
     ]
-
     trace_path = resolve_trace_path(args.tracing, args.output)
     trace_handle: Optional[TextIO] = None
     try:

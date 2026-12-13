@@ -4,7 +4,7 @@ set -euo pipefail
 # Parâmetros gerais da simulação
 INPUT_OPT1="config-mina.dat"
 WASTE_ORE_OPT1=1.5
-HORIZON=6
+HORIZON=24
 REPLICATIONS=1
 SEED_OPT1=12345
 PAYLOAD=240
