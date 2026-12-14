@@ -1,103 +1,55 @@
-# Simulação de mina a céu aberto
+# Despacho de caminhões em mina a céu aberto
 
-Simulador de eventos discretos em Python/SimPy para transporte por caminhões entre máquinas de carga e pontos de descarga.
+Kauan, Lucas e Rafael | Introdução à Simulação
 
-## Estratégias de alocação
+Qual política movimenta mais material com a mesma frota em 24 horas? O despacho dinâmico movimentou em média 350.207,04 t contra 317.494,56 t no fixo (+10,30%). A espera conjunta aumentou 0,96 s por chegada à carga. Recomendamos o dinâmico se a prioridade é a movimentação total nesta rede. Não estimamos lucro.
 
-Sem `--dinamic`, o simulador utiliza alocação fixa. No início do turno, cada caminhão recebe uma máquina e um destino compatíveis com o material escolhido pela regra REM existente. A escolha considera as atribuições iniciais já feitas, balanceando a quantidade de caminhões por máquina e destino. A combinação fica fixa até o fim do turno.
+## Como reproduzir
 
-Com `--dinamic`, o caminhão escolhe novamente uma combinação compatível ao concluir o basculamento e iniciar outro ciclo. A regra REM continua definindo o material a movimentar. Entre as máquinas desse material e seus destinos válidos, o MTSCT seleciona a alternativa com o menor tempo estimado.
+Extraia o ZIP antes de rodar. No terminal da pasta, use Python 3.13, versão usada nos testes.
 
-### Estimativa MTSCT
-
-Para cada alternativa, são somados os tempos médios de deslocamento vazio, espera na máquina, manobra de carga, carregamento, deslocamento carregado, espera no destino, manobra de descarga e basculamento:
-
-```text
-MTSCT = deslocamento vazio
-      + espera estimada na máquina
-      + manobra de carga
-      + carregamento
-      + deslocamento carregado
-      + espera estimada no destino
-      + manobra de descarga
-      + basculamento
+```sh
+python -m pip install -r requirements.txt
+python executar.py
+python verificar.py
 ```
 
-Os tempos de serviço usam as médias definidas no arquivo de entrada (por exemplo `MOV.VAZIO`, `CARGA` e `BASCULAMENTO`). Na execução dos eventos, os tempos continuam sendo sorteados pelas distribuições normais configuradas, como antes.
+O primeiro script executa as duas políticas e substitui os CSVs da execução anterior. Para analisar somente os arquivos entregues, use `python mine-stats.py`. No Linux, ajuste o comando para python3 se necessário. Os scripts .sh são atalhos opcionais para Bash.
 
-A espera estimada na máquina usa a fila atual, o estado ocupado/livre e as reservas de caminhões em deslocamento para essa máquina, multiplicados pelo tempo médio de serviço de carga. Para britador de minério, a espera considera sua fila, slots livres e caminhões já comprometidos a caminho. O modelo não estima congestionamento em estradas. Destinos de estéril não têm fila modelada, portanto sua espera estimada é zero.
+Para acompanhar um dia em detalhe, rode o comando abaixo. Acrescente `--dinamic` e mude a semente para 67890 para observar a primeira replicação dinâmica.
 
-### Reservas e compatibilidade
-
-As reservas são registros usados pelo MTSCT para estimar a espera futura e evitar que a escolha ignore caminhões já comprometidos com uma alternativa. No despacho, o sistema registra a máquina escolhida e, para minério, o britador de destino. Essas reservas entram na contagem de caminhões a caminho usada no cálculo do tempo de espera; elas não bloqueiam os recursos nem substituem as filas, a ocupação das máquinas ou os slots da simulação.
-
-Quando o caminhão chega à máquina, sua reserva para essa máquina é retirada e a fila ou o estado de ocupação passa a contabilizá-lo. A reserva do britador de minério permanece até a chegada do caminhão carregado; então é retirada e a fila ou o slot real assume essa contabilização. No novo despacho, qualquer reserva anterior ainda ativa é liberada antes do registro do próximo compromisso. Os destinos de estéril não recebem reserva de fila, pois essa fila não está modelada.
-
-As alternativas respeitam a compatibilidade entre material da máquina, destino e arco `MOV.CHEIO`. A seleção REM permanece a existente no simulador.
-
-## Como executar
-
-### Preparar o ambiente
-
-Requer Python 3 e as dependências do simulador:
-
-```bash
-python3 -m pip install numpy simpy
-chmod +x run-experiment.sh run-single.sh
+```sh
+python mine-sim.py --input config-mina.dat --wasteoreratio 1.5 --horizon 24 --replication 1 --seed 12345 --payload 240 --output result-single.csv --tracing log-events-mine.dat
 ```
 
-O relatório estatístico (`mine-stats.py`) usa apenas a biblioteca padrão.
+O log usa tabulações. O grafo opcional mine-start.dot representa a rede de entrada, que inclui arcos não elegíveis no experimento. O DCA modificado está no slide 4.
 
-### Scripts de execução
+## Arquivos
 
-Para comparar os dois modos com a configuração `config-mina.dat`, execute:
+- mine-sim.py implementa as entidades, filas FIFO, reservas, despacho e seis funções on_fim_*. O SimPy gerencia relógio e eventos futuros.
+- fixa.json e dinamica.json definem os experimentos. A chave dinamic mantém a grafia original. Os dois usam config-mina.dat, cópia de config-mina-1.dat do simulador didático, com posições iniciais, materiais e parâmetros de tempo também presentes nas tabelas da pasta Viagens reais minas.
+- brutos/fixa.csv e brutos/dinamica.csv têm uma linha por replicação, sem comparação estatística. REPLICATION começa em 1. SEED é a semente inicial mais o índice da execução a partir de zero.
+- mine-stats.py gera analise.csv. As colunas trazem médias, desvios amostrais, diferença dinâmica menos fixa, limites do IC de 95%, estatística t, graus de liberdade e p bilateral. Quando a biblioteca retorna zero por precisão numérica, mostramos <0.001.
+- verificar.py testa as saídas e reconstrói a primeira replicação de cada política com o log de eventos.
+- Slides.pdf contém a apresentação completa. A IA ChatGPT (Codex) auxiliou na revisão e implementação, testes, análise e materiais.
 
-```bash
-./run-experiment.sh
-```
+## Experimento
 
-O script roda 500 replicações de 24 horas para cada alternativa: a Alternativa 1 usa alocação fixa e a Alternativa 2 usa MTSCT. Em seguida, compara `result-mina-1.csv` e `result-mina-2.csv` com `mine-stats.py`.
+Mesmas 5 máquinas, 30 caminhões de 240 t, REM alvo 1,5, um posto por britador e 500 replicações de 24 h por política. Sementes 12345 a 12844 e 67890 a 68389. A posição inicial integra o problema, sem descarte de aquecimento. O horizonte de 24 h é escolha do grupo. O exemplo didático usa 6 h.
 
-Para uma replicação rápida do cenário, com rastreamento de eventos:
+A política fixa distribui os caminhões no início conforme a meta de material, priorizando menor número de atribuições por máquina, depois por destino e então menor tempo previsto. Repete a combinação escolhida. A dinâmica reavalia a meta e minimiza o tempo estimado a cada despacho, incluindo o inicial. A comparação mede o efeito conjunto dessas regras.
 
-```bash
-./run-single.sh             # alocação fixa
-./run-single.sh --dinamic   # alocação dinâmica MTSCT
-```
+A meta usa a massa já despachada. Abaixo da proporção, o sistema prioriza estéril. Acima, minério. No empate e no primeiro despacho, a chance de estéril é 60%. MTSCT estima a duração somando viagens, manobras aplicáveis, serviços e espera. Cada caminhão a caminho conta como compromisso, sem bloquear fisicamente o recurso. A previsão usa tempos médios completos para quem está em serviço e não conhece o tempo restante exato.
 
-O relatório estatístico também pode ser executado separadamente. Ele usa teste t de Welch, intervalo de confiança bilateral e teste de significância; o nível de confiança padrão é 95%:
+Frentes de minério 9639 e 9819. Frentes de estéril 9712, 9687 e 9793. Exigimos arco carregado e material compatível, com retorno vazio documentado para todas as cinco frentes. Restam 14 pares e seis destinos (168, 556, 2252 para minério e 170, 553, 1765 para estéril). É uma restrição experimental para evitar imputar tempos faltantes. Os tempos seguem normais com piso zero e parâmetros por etapa e trajeto. Os zeros de entrada foram mantidos. Estéril vai direto à pilha. Minério exige vaga e manobra. Não há novo despacho nos últimos 15 minutos. Eventos no instante de corte ou depois ficam fora do dia.
 
-```bash
-python3 mine-stats.py --opt1 result-mina-1.csv --opt2 result-mina-2.csv --conflevel 0.95
-```
+## Indicadores por replicação
 
-## KPIs disponíveis
+- TOTAL_TONNES soma ORE_PRODUCTION (minério) e WASTE_PRODUCTION (estéril) em t efetivamente descarregadas. WASTE_ORE_RATIO divide a segunda pela primeira.
+- MEAN_LOADED_TRAVEL é a duração média sorteada em minutos das viagens cheias iniciadas, inclusive a duração prevista das ainda em trânsito no corte.
+- MEAN_QUEUE_LOADING usa espera na carga por chegada à máquina. MEAN_QUEUE_DUMPING usa espera no britador por chegada de minério. MEAN_TOTAL_QUEUE_TIME soma os minutos nas duas filas e divide pelas chegadas à carga. Incluímos esperas nulas e a parcela já transcorrida das esperas em aberto. Todos em minutos.
+- WORKING_HOURS soma as horas ocupadas das cinco máquinas, incluindo manobra. AVERAGE_PHYSICAL_UTILIZATION divide esse tempo por 120 horas e multiplica por 100. IDLE_TIME é o percentual complementar.
 
-O CSV mantém os indicadores existentes:
+## Interpretação
 
-- `ORE_PRODUCTION`: produção de minério em toneladas.
-- `WASTE_PRODUCTION`: produção de estéril em toneladas.
-- `WASTE_ORE_RATIO`: relação entre toneladas de estéril e minério.
-- `MEAN_QUEUE_LOADING`: espera média nas filas de carregamento, em minutos.
-- `MEAN_QUEUE_DUMPING`: espera média nas filas de descarga de minério, em minutos.
-- `MEAN_TOTAL_QUEUE_TIME`: soma das esperas médias de carregamento e descarga, em minutos por ciclo.
-- `IDLE_TIME`: percentual de tempo ocioso agregado das máquinas de carga.
-- `WORKING_HOURS`: total de horas operacionais acumuladas por todas as máquinas de carga durante a replicação (máquina-horas).
-- `AVERAGE_PHYSICAL_UTILIZATION`: média da utilização operacional de todas as máquinas de carga, ponderada pelas horas disponíveis.
-
-`MEAN_TOTAL_QUEUE_TIME` é calculado como `MEAN_QUEUE_LOADING + MEAN_QUEUE_DUMPING`; o tempo de descarga corresponde às filas de minério modeladas. Se não houver chegadas a uma fila durante a replicação, sua média é zero.
-
-`AVERAGE_PHYSICAL_UTILIZATION` é calculada por `soma das horas em trabalho / (número de máquinas × horas da simulação) × 100`. O tempo em trabalho é obtido internamente para cada máquina como `horizonte da simulação − tempo ocioso acumulado`; conta o período em manobra de carga ou carregamento e é limitado ao horizonte. O CSV exibe somente o total de horas trabalhadas da frota e a utilização média agregada, sem valores individuais por máquina. Tempo aguardando na fila não é trabalho operacional. A média agregada é complementar ao `IDLE_TIME`.
-
-## Metodologia e referências
-
-A política dinâmica segue o critério MTSCT (*Minimizing Truck Semi-Cycle Time*) apresentado por Zeng, Baafi e Fan (2022). O artigo fundamenta a seleção da alternativa pelo menor tempo estimado de semicírculo; as reservas são a adaptação operacional necessária para que os caminhões já despachados participem da estimativa deste simulador por eventos discretos.
-
-ZENG, W.; BAAFI, E. Y.; FAN, H. **A simulation model to study truck-allocation options**. *Journal of the Southern African Institute of Mining and Metallurgy*, v. 122, n. 12, p. 741–750, 2022. [DOI: 10.17159/2411-9717/2100/2022](https://doi.org/10.17159/2411-9717/2100/2022). [Texto completo SciELO](https://www.scielo.org.za/scielo.php?pid=S2225-62532022001200011&script=sci_arttext).
-
-## Premissas e limitações
-
-- A fila de descarga só existe para destinos de minério (britadores) no modelo atual.
-- A espera futura em destinos de estéril é zero; nenhuma fila nova foi criada.
-- Não há dados detalhados de estradas, cruzamentos ou interferências, portanto congestionamento em vias não é estimado.
-- O algoritmo usa médias dos tempos de configuração para decidir, mas a simulação continua com tempos aleatórios.
+Teste t de Welch bilateral para grupos independentes, nível de 5%. A unidade é um dia simulado. Para o indicador principal TOTAL_TONNES, a diferença média é +32.712,48 t, IC de 95% de +32.539,67 a +32.885,29 t, p < 0,001. Rejeitamos igualdade das médias. Outros testes são exploratórios, sem ajuste de multiplicidade. Os resultados dependem da rede, das distribuições e das regras adotadas. O modelo não inclui congestionamento viário, falhas mecânicas ou custos. As verificações são internas e não estabelecem validação de campo.

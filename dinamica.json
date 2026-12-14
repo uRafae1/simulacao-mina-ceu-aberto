@@ -1,0 +1,10 @@
+{
+  "input": "config-mina.dat",
+  "dinamic": true,
+  "wasteoreratio": 1.5,
+  "horizon": 24,
+  "replication": 500,
+  "seed": 67890,
+  "payload": 240,
+  "output": "brutos/dinamica.csv"
+}

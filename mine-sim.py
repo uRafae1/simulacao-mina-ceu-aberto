@@ -146,41 +146,10 @@ def parse_mine_input(filepath: str) -> MineConfig:
             elif tag == "MANOBRA.BASC":
                 manobra_basc[int(parts[1])] = (float(parts[2]), float(parts[3]))
 
-    if any(d not in dump_material for d in local_descarga):
-        crusher_candidates = {166, 167, 168, 170, 171}
-        for d in local_descarga:
-            if d not in dump_material:
-                dump_material[d] = "MINERIO" if d in crusher_candidates else "ESTERIL"
-
+    if set(local_descarga) != set(dump_material) or set(local_carga) != set(load_material):
+        raise ValueError("Informe o material de cada local na configuração.")
     ore_dumps = [d for d in local_descarga if dump_material.get(d) == "MINERIO"]
     waste_dumps = [d for d in local_descarga if dump_material.get(d) == "ESTERIL"]
-    if not ore_dumps and local_descarga:
-        first_d = local_descarga[0]
-        dump_material[first_d] = "MINERIO"
-        ore_dumps = [first_d]
-        waste_dumps = [d for d in local_descarga if d != first_d]
-    if not waste_dumps and len(local_descarga) > 1:
-        last_d = ore_dumps.pop()
-        dump_material[last_d] = "ESTERIL"
-        waste_dumps = [last_d]
-
-    ore_dump_set = set(ore_dumps)
-    waste_dump_set = set(waste_dumps)
-    for c in local_carga:
-        load_names.setdefault(c, f"CARGA_{c}")
-        if c not in load_material:
-            dsts = [d for (src, d) in mov_cheio if src == c]
-            n_ore = sum(1 for d in dsts if d in ore_dump_set)
-            n_waste = sum(1 for d in dsts if d in waste_dump_set)
-            if n_ore > n_waste:
-                load_material[c] = "MINERIO"
-            elif n_waste > n_ore:
-                load_material[c] = "ESTERIL"
-            elif n_ore > 0:
-                load_material[c] = "MINERIO"
-            else:
-                load_material[c] = "ESTERIL"
-
     for d in local_descarga:
         dump_names.setdefault(d, f"DESCARGA_{d}")
 
@@ -193,27 +162,8 @@ def parse_mine_input(filepath: str) -> MineConfig:
             else:
                 origin_names[o] = f"ORIGEM_{o}"
 
-    if not loader_allocations:
-        scored: List[Tuple[int, int, int]] = []
-        for idx, loc in enumerate(local_carga):
-            if loc not in carga:
-                continue
-            in_arcs = sum(1 for (_, c) in mov_vazio if c == loc)
-            out_arcs = sum(1 for (c, _) in mov_cheio if c == loc)
-            scored.append((-(in_arcs + out_arcs), idx, loc))
-        scored.sort()
-        chosen = [loc for _, _, loc in scored[:num_maq]]
-        if not chosen:
-            chosen = local_carga[:num_maq]
-        while len(chosen) < num_maq and chosen:
-            chosen.append(chosen[len(chosen) % len(chosen)])
-        loader_allocations = [(i + 1, loc) for i, loc in enumerate(chosen)]
-
-    if not truck_allocations:
-        origins = local_origem if local_origem else [3]
-        truck_allocations = [
-            (i + 1, origins[i % len(origins)]) for i in range(num_cam)
-        ]
+    if len(loader_allocations) != num_maq or len(truck_allocations) != num_cam:
+        raise ValueError("Confira as alocações iniciais da frota.")
 
     ore_loads = [c for c in local_carga if load_material.get(c) == "MINERIO"]
     waste_loads = [c for c in local_carga if load_material.get(c) == "ESTERIL"]
@@ -431,6 +381,7 @@ class MineSimulation:
         self.dispatched_ore_mass: float = 0.0
         self.dispatched_waste_mass: float = 0.0
 
+        self.viagens = []
         self.load_arrivals: int = 0
         self.total_wait_load_min: float = 0.0
         self.dump_arrivals: int = 0
@@ -446,12 +397,10 @@ class MineSimulation:
         }
         self.fixed_allocations: Dict[int, Tuple[int, int, bool]] = {}
 
-        self.fallback_mv = self._compute_fallback(self.cfg.mov_vazio)
-        self.fallback_mch = self._compute_fallback(self.cfg.mov_cheio)
-        self.fallback_carga = self._compute_fallback(self.cfg.carga)
-        self.fallback_man_carga = self._compute_fallback(self.cfg.manobra_carga)
-        self.fallback_basc = self._compute_fallback(self.cfg.basculamento)
-        self.fallback_man_basc = self._compute_fallback(self.cfg.manobra_basc)
+        # Mesmos destinos nas duas políticas. Exigimos volta documentada
+        # para qualquer frente que possa ser escolhida no próximo ciclo.
+        self.destinos_validos = {d for d in self.cfg.local_descarga
+            if all((d, c) in self.cfg.mov_vazio for c in self.loader_locations)}
 
     def _fmt_load(self, load_loc: Optional[int]) -> str:
         if load_loc is None:
@@ -528,15 +477,6 @@ class MineSimulation:
             f"{details}\n"
         )
 
-    @staticmethod
-    def _compute_fallback(table: Dict) -> Tuple[float, float]:
-        if not table:
-            return (0.0, 0.0)
-        vals = list(table.values())
-        mean_avg = float(np.mean([v[0] for v in vals]))
-        std_avg = float(np.mean([v[1] for v in vals]))
-        return (mean_avg, std_avg)
-
     def _sample_normal(self, params: Tuple[float, float]) -> float:
         mean, std = params
         if mean <= 0.0 and std <= 0.0:
@@ -545,51 +485,27 @@ class MineSimulation:
         return max(0.0, val)
 
     def _get_mv_time(self, orig: int, dest_carga: int) -> float:
-        params = self.cfg.mov_vazio.get((orig, dest_carga))
-        if params is None:
-            same_dest = [
-                v for (o, c), v in self.cfg.mov_vazio.items() if c == dest_carga and o != 3
-            ]
-            if same_dest:
-                params = (
-                    float(np.mean([v[0] for v in same_dest])),
-                    float(np.mean([v[1] for v in same_dest])),
-                )
-            else:
-                params = self.fallback_mv
-        return self._sample_normal(params)
+        return self._sample_normal(self.cfg.mov_vazio[orig, dest_carga])
 
-    def _get_mch_time(self, orig_carga: int, dest_desc: int) -> float:
-        params = self.cfg.mov_cheio.get((orig_carga, dest_desc))
-        if params is None:
-            same_pair_type = [
-                v for (c, d), v in self.cfg.mov_cheio.items() if c == orig_carga
-            ]
-            if same_pair_type:
-                params = (
-                    float(np.mean([v[0] for v in same_pair_type])),
-                    float(np.mean([v[1] for v in same_pair_type])),
-                )
-            else:
-                params = self.fallback_mch
-        return self._sample_normal(params)
+    def _get_mch_time(self, carga_loc, desc_loc):
+        return self._sample_normal(self.cfg.mov_cheio[carga_loc, desc_loc])
 
     def _get_carga_time(self, carga_loc: int) -> float:
-        return self._sample_normal(self.cfg.carga.get(carga_loc, self.fallback_carga))
+        return self._sample_normal(self.cfg.carga[carga_loc])
 
     def _get_manobra_carga_time(self, carga_loc: int) -> float:
         return self._sample_normal(
-            self.cfg.manobra_carga.get(carga_loc, self.fallback_man_carga)
+            self.cfg.manobra_carga[carga_loc]
         )
 
     def _get_basc_time(self, desc_loc: int) -> float:
         return self._sample_normal(
-            self.cfg.basculamento.get(desc_loc, self.fallback_basc)
+            self.cfg.basculamento[desc_loc]
         )
 
     def _get_manobra_basc_time(self, desc_loc: int) -> float:
         return self._sample_normal(
-            self.cfg.manobra_basc.get(desc_loc, self.fallback_man_basc)
+            self.cfg.manobra_basc[desc_loc]
         )
 
     def _decide_next_dispatch(self, current_origin: int) -> Tuple[int, int, bool]:
@@ -649,19 +565,15 @@ class MineSimulation:
             load_loc = self.loader_locations[m_idx]
             material = self.loader_materials[m_idx]
             dumps = self.cfg.waste_dumps if material == "ESTERIL" else self.cfg.ore_dumps
-            valid = [d for d in dumps if (load_loc, d) in self.cfg.mov_cheio]
+            valid = [d for d in dumps if d in self.destinos_validos and (load_loc, d) in self.cfg.mov_cheio]
             alternatives.extend((m_idx, d) for d in valid)
         if not alternatives:
             raise ValueError("Não há combinação compatível de máquina, material e destino.")
         return alternatives
 
-    @staticmethod
-    def _mean(table: Dict, key, fallback: Tuple[float, float]) -> float:
-        return float(table.get(key, fallback)[0])
-
     def _estimate_mtsct(self, origin: int, m_idx: int, dump: int) -> float:
         load = self.loader_locations[m_idx]
-        load_service = self._mean(self.cfg.manobra_carga, load, self.fallback_man_carga) + self._mean(self.cfg.carga, load, self.fallback_carga)
+        load_service = self.cfg.manobra_carga[load][0] + self.cfg.carga[load][0]
         inbound_loader = len(self.loader_reservations[m_idx])
         loader_ahead = len(self.loader_queues[m_idx]) + int(self.loader_busy[m_idx]) + inbound_loader
         wait_loader = loader_ahead * load_service
@@ -671,17 +583,17 @@ class MineSimulation:
             ahead = len(self.dump_queues[dump]) + len(self.dump_reservations.get(dump, set()))
             free = self.ore_slots.get(dump, self.ore_slots_per_dump)
             capacity = max(1, self.ore_slots_per_dump)
-            dump_service = self._mean(self.cfg.manobra_basc, dump, self.fallback_man_basc) + self._mean(self.cfg.basculamento, dump, self.fallback_basc)
-            wait_dump = math.ceil(max(0, ahead - free) / capacity) * dump_service
+            dump_service = self.cfg.manobra_basc[dump][0] + self.cfg.basculamento[dump][0]
+            wait_dump = math.ceil(max(0, ahead + 1 - free) / capacity) * dump_service
         return (
-            self._mean(self.cfg.mov_vazio, (origin, load), self.fallback_mv)
+            self.cfg.mov_vazio[(origin, load)][0]
             + wait_loader
-            + self._mean(self.cfg.manobra_carga, load, self.fallback_man_carga)
-            + self._mean(self.cfg.carga, load, self.fallback_carga)
-            + self._mean(self.cfg.mov_cheio, (load, dump), self.fallback_mch)
+            + self.cfg.manobra_carga[load][0]
+            + self.cfg.carga[load][0]
+            + self.cfg.mov_cheio[(load, dump)][0]
             + wait_dump
-            + self._mean(self.cfg.manobra_basc, dump, self.fallback_man_basc)
-            + self._mean(self.cfg.basculamento, dump, self.fallback_basc)
+            + (0.0 if waste else self.cfg.manobra_basc[dump][0])
+            + self.cfg.basculamento[dump][0]
         )
 
     def _reserve_dispatch(self, truck_id: int, m_idx: int, dump: int) -> None:
@@ -855,6 +767,7 @@ class MineSimulation:
         maq_id = self.loader_ids[m_idx]
         dt_cheio = self._get_mch_time(load_loc, dump_loc)
         self.truck_last_load[truck_id] = (m_idx, load_loc)
+        self.viagens.append(dt_cheio)
         self._schedule(dt_cheio, self.on_fim_mov_cheio, truck_id, dump_loc, is_waste)
 
         if len(self.loader_queues[m_idx]) == 0:
@@ -1165,7 +1078,7 @@ class MineSimulation:
             if self.dump_arrivals > 0
             else 0.0
         )
-        mean_total_queue = mean_q_load + mean_q_dump
+        mean_total_queue = (self.total_wait_load_min + self.total_wait_dump_min) / max(1, self.load_arrivals)
         total_idle_min = sum(self.loader_total_idle)
         working_min_by_loader = [
             max(0.0, self.horizon_min - idle_min)
@@ -1185,6 +1098,7 @@ class MineSimulation:
         )
 
         metrics = {
+            "MEAN_LOADED_TRAVEL": float(np.mean(self.viagens)) if self.viagens else math.nan,
             "ORE_PRODUCTION": self.ore_tonnes,
             "WASTE_PRODUCTION": self.waste_tonnes,
             "WASTE_ORE_RATIO": rem,
@@ -1288,6 +1202,7 @@ def main() -> None:
     config = parse_mine_input(args.input)
 
     fieldnames = [
+        "REPLICATION", "SEED", "TOTAL_TONNES", "MEAN_LOADED_TRAVEL",
         "ORE_PRODUCTION",
         "WASTE_PRODUCTION",
         "WASTE_ORE_RATIO",
@@ -1322,7 +1237,7 @@ def main() -> None:
                     dynamic_allocation=args.dinamic,
                 )
                 metrics = sim.run()
-                writer.writerow(metrics)
+                writer.writerow(dict(metrics, REPLICATION=rep+1, SEED=args.seed+rep, TOTAL_TONNES=sim.ore_tonnes+sim.waste_tonnes))
     finally:
         if trace_handle is not None:
             trace_handle.close()

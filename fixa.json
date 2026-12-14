@@ -1,0 +1,10 @@
+{
+  "input": "config-mina.dat",
+  "dinamic": false,
+  "wasteoreratio": 1.5,
+  "horizon": 24,
+  "replication": 500,
+  "seed": 12345,
+  "payload": 240,
+  "output": "brutos/fixa.csv"
+}
