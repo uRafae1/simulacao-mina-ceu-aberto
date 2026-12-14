@@ -638,33 +638,31 @@ class MineSimulation:
             ),
         )
         for truck_id, init_origin in self.cfg.truck_allocations:
-            m_idx, dump_loc, is_waste = self._decide_next_dispatch(init_origin)
-            self.fixed_allocations[truck_id] = (m_idx, dump_loc, is_waste)
-            self._reserve_dispatch(truck_id, m_idx, dump_loc)
-            load_loc = self.loader_locations[m_idx]
-            maq_id = self.loader_ids[m_idx]
-            dt = self._get_mv_time(init_origin, load_loc)
-            self.truck_origin[truck_id] = init_origin
-            self._trace(
-                event="DESPACHO_INICIAL",
-                truck_id=truck_id,
-                m_idx=m_idx,
-                load_loc=load_loc,
-                origin=init_origin,
-                dest=dump_loc,
-                is_waste=is_waste,
-                next_event="FIM_MOV_VAZIO",
-                duration=dt,
-                details=(
-                    f"CAM_{truck_id} iniciou em {self._fmt_origin(init_origin)} e foi despachado "
-                    f"para MAQ_{maq_id} em {self._fmt_load(load_loc)} "
-                    f"({'ESTERIL' if is_waste else 'MINERIO'}) -> destino {self._fmt_dump(dump_loc)}; "
-                    f"mov_vazio={dt:.4f} min"
-                ),
-            )
-            self._schedule(
-                dt, self.on_fim_movimento_vazio, truck_id, m_idx, dump_loc, is_waste
-            )
+            self._schedule(0.0, self.on_fim_alocacao, truck_id, init_origin, True)
+
+    def on_fim_alocacao(self, truck_id: int, origin: int, initial: bool = False) -> None:
+        """Decisão instantânea no início e, na dinâmica, após cada descarga."""
+        route = self._decide_next_dispatch(origin)
+        if not self.dynamic_allocation:
+            self.fixed_allocations[truck_id] = route
+        self._start_empty_trip(truck_id, origin, route, "FIM_ALOCACAO",
+                               "Inicial" if initial else "Realocação")
+
+    def _start_empty_trip(self, truck_id, origin, route, event, label):
+        m_idx, dump, is_waste = route
+        load = self.loader_locations[m_idx]
+        self._reserve_dispatch(truck_id, m_idx, dump)
+        self.truck_origin[truck_id] = origin
+        dt = self._get_mv_time(origin, load)
+        self._trace(
+            event=event, truck_id=truck_id, m_idx=m_idx, load_loc=load,
+            origin=origin, dest=dump, is_waste=is_waste,
+            next_event="FIM_MOV_VAZIO", duration=dt,
+            details=(f"{label}: CAM_{truck_id} de {self._fmt_origin(origin)} "
+                     f"para MAQ_{self.loader_ids[m_idx]} em {self._fmt_load(load)} "
+                     f"com destino {self._fmt_dump(dump)}; mov_vazio={dt:.4f} min"),
+        )
+        self._schedule(dt, self.on_fim_movimento_vazio, truck_id, m_idx, dump, is_waste)
 
     def on_fim_movimento_vazio(
         self, truck_id: int, m_idx: int, dump_loc: int, is_waste: bool
@@ -969,7 +967,10 @@ class MineSimulation:
             origin=prev_load_loc,
             dest=dump_loc,
             is_waste=is_waste,
-            next_event="PARADA_FIM_TURNO" if end_of_shift else "REDESPACHO",
+            next_event="PARADA_FIM_TURNO" if end_of_shift else (
+                "FIM_ALOCACAO" if self.dynamic_allocation else "REDESPACHO"
+            ),
+            duration=None if end_of_shift else 0.0,
             details=(
                 f"CAM_{truck_id} basculou {self.payload:.2f} t de "
                 f"{'ESTERIL' if is_waste else 'MINERIO'} em {self._fmt_dump(dump_loc)} "
@@ -1007,45 +1008,14 @@ class MineSimulation:
             return
 
         if self.dynamic_allocation:
-            next_m_idx, next_dump_loc, next_is_waste = self._decide_next_dispatch(dump_loc)
+            self._schedule(0.0, self.on_fim_alocacao, truck_id, dump_loc)
         else:
-            next_m_idx, next_dump_loc, next_is_waste = self.fixed_allocations[truck_id]
-            if next_is_waste:
+            route = self.fixed_allocations[truck_id]
+            if route[2]:
                 self.dispatched_waste_mass += self.payload
             else:
                 self.dispatched_ore_mass += self.payload
-        next_load_loc = self.loader_locations[next_m_idx]
-        next_maq_id = self.loader_ids[next_m_idx]
-        dt_mv = self._get_mv_time(dump_loc, next_load_loc)
-        self.truck_origin[truck_id] = dump_loc
-        self._reserve_dispatch(truck_id, next_m_idx, next_dump_loc)
-
-        self._trace(
-            event="REDESPACHO",
-            truck_id=truck_id,
-            m_idx=next_m_idx,
-            load_loc=next_load_loc,
-            origin=dump_loc,
-            dest=next_dump_loc,
-            is_waste=next_is_waste,
-            next_event="FIM_MOV_VAZIO",
-            duration=dt_mv,
-            details=(
-                f"CAM_{truck_id} redespachado de {self._fmt_origin(dump_loc)} para "
-                f"MAQ_{next_maq_id} em {self._fmt_load(next_load_loc)} -> "
-                f"{self._fmt_dump(next_dump_loc)} ({'ESTERIL' if next_is_waste else 'MINERIO'}); "
-                f"mov_vazio={dt_mv:.4f} min"
-            ),
-        )
-
-        self._schedule(
-            dt_mv,
-            self.on_fim_movimento_vazio,
-            truck_id,
-            next_m_idx,
-            next_dump_loc,
-            next_is_waste,
-        )
+            self._start_empty_trip(truck_id, dump_loc, route, "REDESPACHO", "Rota fixa")
 
     def run(self) -> Dict[str, float]:
         self.start_shift()

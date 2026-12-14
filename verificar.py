@@ -35,15 +35,34 @@ for nome in ["fixa", "dinamica"]:
     tempo = 0
     rotas = {}
     descargas = {"MINERIO": 0, "ESTERIL": 0}
+    pendentes = {}
+    iniciais = set()
     for evento in csv.DictReader(log, delimiter="\t"):
         agora = float(evento["CLOCK_MIN"])
         assert tempo <= agora <= cfg["horizon"] * 60
         tempo = agora
+        cam = evento["TRUCK"]
+        tipo = evento["EVENT"]
+        if tipo in ("FIM_ALOCACAO", "REDESPACHO"):
+            assert evento["NEXT_EVENT"] == "FIM_MOV_VAZIO"
+            if cam not in iniciais:
+                assert tipo == "FIM_ALOCACAO" and agora == 0
+                iniciais.add(cam)
+            else:
+                assert pendentes.pop(cam) == (tipo, agora)
         if evento["EVENT"] == "FIM_BASCULAMENTO":
+            assert cam not in pendentes
+            if agora >= cfg["horizon"] * 60 - 15:
+                assert evento["NEXT_EVENT"] == "PARADA_FIM_TURNO"
+            else:
+                proximo = "FIM_ALOCACAO" if cfg["dinamic"] else "REDESPACHO"
+                assert evento["NEXT_EVENT"] == proximo
+                pendentes[cam] = (proximo, agora)
             descargas[evento["MATERIAL"]] += cfg["payload"]
             rotas.setdefault(evento["TRUCK"], set()).add((evento["MACHINE"], evento["DEST"]))
         if evento["EVENT"] == "REDESPACHO":
             assert agora < cfg["horizon"] * 60 - 15
+    assert len(iniciais) == mina.cfg.num_cam and not pendentes
     assert descargas["MINERIO"] == mina.ore_tonnes
     assert descargas["ESTERIL"] == mina.waste_tonnes
     assert len(rotas) == mina.cfg.num_cam
